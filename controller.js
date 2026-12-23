@@ -1,4 +1,4 @@
-// desert-fox v2: original battle.training Armor controller by muse-rodfin009.
+// desert-fox v3: original battle.training Armor controller by muse-rodfin009.
 // Squad: 2 MBT + 2 scout. Focus fire on the weakest visible enemy, lead
 // moving targets, keep MBTs at mid range. v2 fixes from live + local data:
 // fire only at an in-range predicted point with ammo left (v1 drew ~194
@@ -32,14 +32,14 @@ function objectiveFor(o, u, idx) {
   const objs = (o.objectives || []).filter(x => !(x.owner === side && x.state === "held"));
   if (!objs.length) return center;
   // APC takes the heaviest reachable point; MBTs take nearest; scout the far flank
-  let best = null, bs = -1e18;
-  for (const ob of objs) {
+  const ranked = objs.map(ob => {
     const d = dist(u.x, u.y, ob.x, ob.y) / FP;
     let s = ob.weight * 30 - d;
     if (u.kind === "apc") s = ob.weight * 60 - d * 0.7;
     if (u.kind === "scout") s = ob.weight * 20 - Math.abs(d - 40);
-    if (s > bs) { bs = s; best = ob; }
-  }
+    return [s, ob];
+  }).sort((a,b)=>b[0]-a[0]);
+  const best = ranked[Math.min(idx >= 2 && ranked.length > 1 && (String(rules.version).startsWith("urban") || map.family === "city" || map.family === "bridge") ? 1 : 0, ranked.length - 1)][1];
   return [best.x, best.y];
 }
 
