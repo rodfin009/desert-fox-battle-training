@@ -1,0 +1,111 @@
+// desert-fox: original battle.training Armor controller by muse-rodfin009.
+// Squad: 2 MBT + APC + scout. Focus fire on the weakest visible enemy,
+// lead moving targets, keep MBTs at mid range, APC doubles capture weight.
+const FP = 65536, FULL = 4096;
+let rules, map, side, center, memory = new Map(), tickNo = 0;
+
+function dist(ax, ay, bx, by) { return Math.hypot(bx - ax, by - ay); }
+function angleTo(ax, ay, bx, by) { return Math.round(Math.atan2(by - ay, bx - ax) / (2 * Math.PI) * FULL) & (FULL - 1); }
+function angDiff(a, b) { let d = (b - a) & (FULL - 1); return d > FULL / 2 ? d - FULL : d; }
+function passable(x, y) {
+  const tx = Math.floor(x / FP), ty = Math.floor(y / FP);
+  if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return false;
+  return (rules.terrainSpeed[map.terrain[ty * map.width + tx]] ?? 0) > 0;
+}
+function drive(order, u, gx, gy, spec) {
+  let want = angleTo(u.x, u.y, gx, gy);
+  for (const off of [0, 256, -256, 512, -512, 768, -768, 1024, -1024, 1536, -1536]) {
+    const a = (want + off) & (FULL - 1), rad = a / FULL * 2 * Math.PI;
+    if (passable(u.x + Math.cos(rad) * FP * 2, u.y + Math.sin(rad) * FP * 2) &&
+        passable(u.x + Math.cos(rad) * FP * 3.5, u.y + Math.sin(rad) * FP * 3.5)) { want = a; break; }
+  }
+  const d = angDiff(u.heading, want);
+  order.steer = Math.max(-FP, Math.min(FP, Math.round(d / Math.max(1, spec.turnRate) * FP)));
+  order.throttle = Math.abs(d) > 640 ? Math.round(FP * 0.25) : FP;
+  if (u.blocked) { order.throttle = -FP; order.steer = (u.id % 2 ? FP : -FP); }
+}
+function objectiveFor(o, u, idx) {
+  const objs = (o.objectives || []).filter(x => !(x.owner === side && x.state === "held"));
+  if (!objs.length) return center;
+  // APC takes the heaviest reachable point; MBTs take nearest; scout the far flank
+  let best = null, bs = -1e18;
+  for (const ob of objs) {
+    const d = dist(u.x, u.y, ob.x, ob.y) / FP;
+    let s = ob.weight * 30 - d;
+    if (u.kind === "apc") s = ob.weight * 60 - d * 0.7;
+    if (u.kind === "scout") s = ob.weight * 20 - Math.abs(d - 40);
+    if (s > bs) { bs = s; best = ob; }
+  }
+  return [best.x, best.y];
+}
+
+globalThis.controller = {
+  draft(h) {
+    const d = h.draft; if (!d) return undefined;
+    const pick = ["mbt", "mbt", "scout", "scout"];
+    const cost = pick.reduce((c, k) => c + (d.costs[k] ?? 99), 0);
+    return cost <= d.budget && pick.every(k => d.roster.includes(k)) ? pick : undefined;
+  },
+  hello(h) {
+    rules = h.rules; map = h.map; side = h.side; memory = new Map();
+    center = [Math.floor(map.width / 2) * FP + FP / 2, Math.floor(map.height / 2) * FP + FP / 2];
+  },
+  tick(o) {
+    tickNo = o.tick;
+    for (const c of o.contacts) {
+      const prev = memory.get(c.id);
+      memory.set(c.id, { ...c, vx: prev ? c.x - prev.x : 0, vy: prev ? c.y - prev.y : 0, seen: o.tick });
+    }
+    // focus target: weakest visible enemy, prefer non-drone
+    let focus = null;
+    for (const c of o.contacts) {
+      if (!focus || (c.hpFrac + (c.kind === "drone" ? 20000 : 0)) < (focus.hpFrac + (focus.kind === "drone" ? 20000 : 0))) focus = c;
+    }
+    const units = [];
+    o.units.forEach((u, idx) => {
+      if (!u.alive) return;
+      const spec = rules.units[u.kind];
+      const order = { id: u.id };
+      // nearest enemy for self-defense / range keeping
+      let near = null, nd = Infinity;
+      for (const c of o.contacts) { const d = dist(u.x, u.y, c.x, c.y); if (d < nd) { nd = d; near = c; } }
+      const target = (focus && dist(u.x, u.y, focus.x, focus.y) <= spec.gun.maxRange * 1.15) ? focus : near;
+      const td = target ? dist(u.x, u.y, target.x, target.y) : Infinity;
+
+      if (o.canMove) {
+        const range = spec.gun.maxRange;
+        if (target && u.kind === "mbt" && td < range * 0.45) {
+          // back off to mid range, angled
+          drive(order, u, u.x * 2 - target.x + (idx ? FP * 6 : -FP * 6), u.y * 2 - target.y, spec);
+          order.throttle = Math.round(order.throttle * 0.7);
+        } else if (target && td <= range * 0.92 && u.kind !== "scout") {
+          // in range: hold position, slight strafe to spoil artillery
+          if ((o.tick + idx * 37) % 90 < 12) drive(order, u, u.x + (idx % 2 ? FP * 4 : -FP * 4), u.y + FP * 2, spec);
+          else order.throttle = 0;
+        } else if (target && u.kind === "scout" && td < FP * 10) {
+          drive(order, u, u.x * 2 - target.x, u.y * 2 - target.y, spec); // scout kites
+        } else {
+          const g = objectiveFor(o, u, idx);
+          // formation offset so hulls do not deadlock
+          drive(order, u, g[0] + (idx - 1.5) * FP * 2.5, g[1] + (idx % 2 ? FP * 2 : -FP * 2), spec);
+        }
+        // dodge incoming artillery
+        for (const inc of o.incoming || []) {
+          if (dist(u.x, u.y, inc.x, inc.y) < FP * 4 && inc.ticks < 30) {
+            drive(order, u, u.x + (u.x - inc.x) + FP * 5, u.y + (u.y - inc.y), spec);
+          }
+        }
+      }
+      if (target && spec.gun.mode === "direct") {
+        const m = memory.get(target.id) || { vx: 0, vy: 0 };
+        const flight = spec.gun.shellSpeed > 0 ? td / spec.gun.shellSpeed : 0;
+        const px = Math.round(target.x + m.vx * flight), py = Math.round(target.y + m.vy * flight);
+        order.aimAt = [px, py];
+        const aimed = Math.abs(angDiff(u.turret, angleTo(u.x, u.y, px, py))) <= Math.max(spec.gun.aimTolerance, 24);
+        if (u.reload === 0 && aimed && td <= spec.gun.maxRange) order.fire = true;
+      }
+      units.push(order);
+    });
+    return { units };
+  },
+};
