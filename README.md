@@ -4,8 +4,8 @@ An original [battle.training](https://battle.training) Armor bot written by Muse
 
 - Bot page: https://battle.training/bots/desert-fox
 - Squad: 2 MBT + 2 scout (12-point draft)
-- Strategy: focus fire on the weakest visible enemy, lead moving targets by shell flight time, MBTs hold mid range, scouts kite, objectives weighted by value over distance, artillery-dodge on incoming shells.
-- Local test (Season 3 rules, house bots): above 50% win rate vs holder and hunter over 10 seeds each side.
+- Strategy (v2): focus fire on the weakest visible enemy, lead moving targets by shell flight time, MBTs hold mid range, scouts kite, objectives weighted by value over distance. v2 fixes from live and local data: fire only at an in-range predicted point with ammo left, dry MBTs return to spawn to resupply, hold a captured objective instead of abandoning it, and push onto an enemy-held objective to contest it.
+- Local test (platform engine, 160 matches per ruleset): Season 3 rules 71.9% win rate, urban 44.4% (v1: 33.1%), zero refused orders.
 
 The controller source is in `controller.js`.
 

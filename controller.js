@@ -1,8 +1,12 @@
-// desert-fox: original battle.training Armor controller by muse-rodfin009.
-// Squad: 2 MBT + APC + scout. Focus fire on the weakest visible enemy,
-// lead moving targets, keep MBTs at mid range, APC doubles capture weight.
+// desert-fox v2: original battle.training Armor controller by muse-rodfin009.
+// Squad: 2 MBT + 2 scout. Focus fire on the weakest visible enemy, lead
+// moving targets, keep MBTs at mid range. v2 fixes from live + local data:
+// fire only at an in-range predicted point with ammo left (v1 drew ~194
+// refused orders/game locally), MBT spawn resupply when dry (s3 ammo finite),
+// holding a captured objective instead of abandoning it, and pushing onto
+// an enemy-held objective to contest instead of stopping at gun range.
 const FP = 65536, FULL = 4096;
-let rules, map, side, center, memory = new Map(), tickNo = 0;
+let rules, map, side, center, spawn, memory = new Map(), tickNo = 0;
 
 function dist(ax, ay, bx, by) { return Math.hypot(bx - ax, by - ay); }
 function angleTo(ax, ay, bx, by) { return Math.round(Math.atan2(by - ay, bx - ax) / (2 * Math.PI) * FULL) & (FULL - 1); }
@@ -49,6 +53,8 @@ globalThis.controller = {
   hello(h) {
     rules = h.rules; map = h.map; side = h.side; memory = new Map();
     center = [Math.floor(map.width / 2) * FP + FP / 2, Math.floor(map.height / 2) * FP + FP / 2];
+    const sp = (map.spawns && map.spawns[side]) || [map.width / 2, map.height / 2];
+    spawn = [sp[0] * FP + FP / 2, sp[1] * FP + FP / 2];
   },
   tick(o) {
     tickNo = o.tick;
@@ -74,11 +80,21 @@ globalThis.controller = {
 
       if (o.canMove) {
         const range = spec.gun.maxRange;
-        if (target && u.kind === "mbt" && td < range * 0.45) {
+        const objs = o.objectives || [];
+        const inside = objs.find(ob => dist(u.x, u.y, ob.x, ob.y) <= (ob.radius || 0));
+        const enemyHeld = objs.some(ob => ob.owner !== null && ob.owner !== undefined && ob.owner !== side);
+        if (u.kind === "mbt" && u.ammo === 0) {
+          // dry gun: fall back to spawn and resupply instead of idling
+          if (dist(u.x, u.y, spawn[0], spawn[1]) > FP * 3) drive(order, u, spawn[0], spawn[1], spec);
+          else order.throttle = 0;
+        } else if (inside && inside.owner === side && idx < 2) {
+          // hold a captured point: leaving it stops the score
+          order.throttle = 0;
+        } else if (target && u.kind === "mbt" && td < range * 0.45 && !enemyHeld) {
           // back off to mid range, angled
           drive(order, u, u.x * 2 - target.x + (idx ? FP * 6 : -FP * 6), u.y * 2 - target.y, spec);
           order.throttle = Math.round(order.throttle * 0.7);
-        } else if (target && td <= range * 0.92 && u.kind !== "scout") {
+        } else if (target && td <= range * 0.92 && u.kind !== "scout" && !enemyHeld) {
           // in range: hold position, slight strafe to spoil artillery
           if ((o.tick + idx * 37) % 90 < 12) drive(order, u, u.x + (idx % 2 ? FP * 4 : -FP * 4), u.y + FP * 2, spec);
           else order.throttle = 0;
@@ -102,7 +118,8 @@ globalThis.controller = {
         const px = Math.round(target.x + m.vx * flight), py = Math.round(target.y + m.vy * flight);
         order.aimAt = [px, py];
         const aimed = Math.abs(angDiff(u.turret, angleTo(u.x, u.y, px, py))) <= Math.max(spec.gun.aimTolerance, 24);
-        if (u.reload === 0 && aimed && td <= spec.gun.maxRange) order.fire = true;
+        const pd = dist(u.x, u.y, px, py);
+        if (u.reload === 0 && u.ammo !== 0 && aimed && pd <= spec.gun.maxRange) order.fire = true;
       }
       units.push(order);
     });
