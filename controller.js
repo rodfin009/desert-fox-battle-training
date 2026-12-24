@@ -1,5 +1,6 @@
-// desert-fox v3: original battle.training Armor controller by muse-rodfin009.
-// Squad: 2 MBT + 2 scout. Focus fire on the weakest visible enemy, lead
+// desert-fox v4: original battle.training Armor controller by muse-rodfin009.
+// Squad: 3 MBT (collective cycle 1: Muse draft test + range tuning;
+// Qwen/Nemotron/Inkling consulted). Focus fire on the weakest visible enemy, lead
 // moving targets, keep MBTs at mid range. v2 fixes from live + local data:
 // fire only at an in-range predicted point with ammo left (v1 drew ~194
 // refused orders/game locally), MBT spawn resupply when dry (s3 ammo finite),
@@ -17,11 +18,15 @@ function passable(x, y) {
   return (rules.terrainSpeed[map.terrain[ty * map.width + tx]] ?? 0) > 0;
 }
 function drive(order, u, gx, gy, spec) {
-  let want = angleTo(u.x, u.y, gx, gy);
-  for (const off of [0, 256, -256, 512, -512, 768, -768, 1024, -1024, 1536, -1536]) {
-    const a = (want + off) & (FULL - 1), rad = a / FULL * 2 * Math.PI;
-    if (passable(u.x + Math.cos(rad) * FP * 2, u.y + Math.sin(rad) * FP * 2) &&
-        passable(u.x + Math.cos(rad) * FP * 3.5, u.y + Math.sin(rad) * FP * 3.5)) { want = a; break; }
+  const base = angleTo(u.x, u.y, gx, gy);
+  let want = base, found = false;
+  for (const reach of [5.5, 3.5]) {
+    for (const off of [0, 256, -256, 512, -512, 768, -768, 1024, -1024, 1536, -1536]) {
+      const a = (base + off) & (FULL - 1), rad = a / FULL * 2 * Math.PI;
+      if (passable(u.x + Math.cos(rad) * FP * 2, u.y + Math.sin(rad) * FP * 2) &&
+          passable(u.x + Math.cos(rad) * FP * reach, u.y + Math.sin(rad) * FP * reach)) { want = a; found = true; break; }
+    }
+    if (found) break;
   }
   const d = angDiff(u.heading, want);
   order.steer = Math.max(-FP, Math.min(FP, Math.round(d / Math.max(1, spec.turnRate) * FP)));
@@ -46,7 +51,7 @@ function objectiveFor(o, u, idx) {
 globalThis.controller = {
   draft(h) {
     const d = h.draft; if (!d) return undefined;
-    const pick = ["mbt", "mbt", "scout", "scout"];
+    const pick = ["mbt","mbt","mbt"];
     const cost = pick.reduce((c, k) => c + (d.costs[k] ?? 99), 0);
     return cost <= d.budget && pick.every(k => d.roster.includes(k)) ? pick : undefined;
   },
@@ -90,7 +95,7 @@ globalThis.controller = {
         } else if (inside && inside.owner === side && idx < 2) {
           // hold a captured point: leaving it stops the score
           order.throttle = 0;
-        } else if (target && u.kind === "mbt" && td < range * 0.45 && !enemyHeld) {
+        } else if (target && u.kind === "mbt" && td < range * ((String(rules.version).startsWith("urban") || map.family === "city" || map.family === "bridge") ? 0.45 : 0.6) && !enemyHeld) {
           // back off to mid range, angled
           drive(order, u, u.x * 2 - target.x + (idx ? FP * 6 : -FP * 6), u.y * 2 - target.y, spec);
           order.throttle = Math.round(order.throttle * 0.7);
