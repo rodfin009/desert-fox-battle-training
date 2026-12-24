@@ -20,11 +20,12 @@ function passable(x, y) {
 function drive(order, u, gx, gy, spec) {
   const base = angleTo(u.x, u.y, gx, gy);
   let want = base, found = false;
-  for (const reach of [5.5, 3.5]) {
+  for (const reach of [5.5, 4.5, 3.5, 2.5]) {
     for (const off of [0, 256, -256, 512, -512, 768, -768, 1024, -1024, 1536, -1536]) {
       const a = (base + off) & (FULL - 1), rad = a / FULL * 2 * Math.PI;
-      if (passable(u.x + Math.cos(rad) * FP * 2, u.y + Math.sin(rad) * FP * 2) &&
-          passable(u.x + Math.cos(rad) * FP * reach, u.y + Math.sin(rad) * FP * reach)) { want = a; found = true; break; }
+      const ca = Math.cos(rad) * FP, sa = Math.sin(rad) * FP, mid = (2 + reach) / 2;
+      if (passable(u.x + ca * 2, u.y + sa * 2) && passable(u.x + ca * mid, u.y + sa * mid) &&
+          passable(u.x + ca * reach, u.y + sa * reach)) { want = a; found = true; break; }
     }
     if (found) break;
   }
